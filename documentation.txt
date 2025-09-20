@@ -1,0 +1,142 @@
+------------------------------------------------------------------------------------------
+|  Transmition count	|		Number of packets sent	|		Average Transmition rate |
+------------------------------------------------------------------------------------------
+|	 254.000000		    |			201.000000		    |			1.260000		     |		
+------------------------------------------------------------------------------------------
+|	 292.000000		    |			201.000000		    |			1.460000		     |		
+------------------------------------------------------------------------------------------
+|	 346.000000		    |			201.000000		    |			1.720000		     |		
+------------------------------------------------------------------------------------------
+|	 400.000000		    |			201.000000		    |			1.990000		     |		
+------------------------------------------------------------------------------------------
+|	 465.000000		    |			201.000000		    |			2.310000		     |		
+------------------------------------------------------------------------------------------
+|	 530.000000		    |			201.000000		    |			2.630000		     |		
+------------------------------------------------------------------------------------------
+|	 607.000000		    |			201.000000		    |			3.020000		     |		
+------------------------------------------------------------------------------------------
+|	 639.000000		    |			201.000000		    |			3.180000		     | 		
+------------------------------------------------------------------------------------------
+|	 656.000000		    |			201.000000		    |			3.260000		     |		
+------------------------------------------------------------------------------------------
+|	 701.000000		    |			201.000000		    |			3.480000		     |		
+------------------------------------------------------------------------------------------
+
+FUNCTIONS 
+
+In K_socket.c
+
+int k_socket(int domain,int type,int protocol)
+    It creates a new socket 
+    Checks if the type is k_socket 
+    If any free sockets returns a new socket
+
+int k_bind(int sockfdh, struct sockaddr_in *src_add,struct sockaddr_in *dest_add)
+    If the socket has been created it binds the socket to an address
+    It sets the state to BEF_BIND 
+    And stops there and gives mutex to the helper function of init.c to complete the binding process
+
+int k_sendto(int sockfd, char* buf, int len, int flags, struct sockaddr_in *dest_addr,socklen_t addrlen)
+    It checks if the socket has been bound
+    If the socket has a full sender buffer then it does not take any more data from the application layer
+    It writes the data into the send buffer if it is not full 
+
+int k_recvfrom(int sockfd, char *buf, size_t len, int flags, struct sockaddr_in *src_addr,socklen_t *addrlen)
+    It checks if the socket has been bound
+    If gives any data if there in reciever buffer
+
+int k_close(int sockfd)
+    It closes the socket
+    It resets the shared memory values 
+    It leaves the closing of the udp socket to the helper thread of init.c
+
+In init.c
+
+void *receive(void* arg)
+    It does a select over all the sockets for any recieving packets
+    It recieves a packet with a 1-drop_prob
+    If the packet is probe packet then it sends an ackonledge packet for the probe packet 
+    If the packet is a probe acknowledgement packet then it exits the prob sending process 
+    If a packet is an acknowlegement packet if it is not in window then it simply resets the recieve window_size
+    If the packet is in order then a cumilative acknowledgement is sent 
+    If the data packet is out of window it drops the packet but sends acknowledgement with the last inorder packet
+    If the data packet is the first packet after the last inorder packet then it updates the pointers respectively and sends a cumilative acknowledgement
+    If it is offset and within the window then it stores the packet 
+
+
+void *sender(void *arg)
+    It sends all the packets that have been timed out and have not received any acknowledgement
+    It sends all packets that have been put into the buffer for the first time
+    It keeps sending a special probe packet that is used to tell when the reciever window have gone from 0 to a positive value until it gets an acknowledgement
+
+void *garbagecollector(void *arg)
+    It checks for all sockets if their process is dead
+    If the process is dead and the socket is not free it makes the socket free
+
+void *helper(void *args)
+    It comes to the helper function after a part of the processing is done in the k_socket.c function 
+    If the state is CREATE_SOCKET which is the case after K_socket, the function here creates the udp socket corresponding to this
+    If the socket is in BEF_BIND, happens after calling k_bind, this binds the udp socket
+    If the socket is in TO_CLOSE, then it closes the udp socket in helper function    
+
+
+STRUCTURES
+
+ktp_socket
+    state - It tells the state of the socket (if it is free,about to be created,created,about to bind,bound,to be closed)
+    pid - It stores the pid of the process that creates the socket
+    sockfd - It stores the index of the socket in the array of MAXIMUM_SOCKETS
+    domain - It stores the domain of the socket 
+    seq - 
+    aseq -
+    src_addr - It stores the source address
+    dest_add - It stores the destination address 
+    last_sent - It stores the last time the first unacknowledged packet was sent 
+    flag - It checks if the size of the window became zero 
+    transmmition_cnt - It counts the number of packets that have been sent by the sender thread 
+    sender_cnt - It counts the number of packets sent by the sender 
+    send_buf - A structure to mimic the send buffer 
+    recv_buf - A structure to mimc the receive buffer 
+    send_window - A structure to mimic the sending window 
+    recv_window - A structure to mimic the recieving window 
+
+wind 
+    It is the sender window 
+    sent_buf - A 256 size array in which sent_buf[i] = 0 means that it has been sent but not acknowledged 
+    base - It is the first unacknowledged sequence number  
+    next - It is the pointer to the first sequence number that has never been sent
+    window_size - It denotes the size of the window 
+
+r_wind 
+    It is reciever window 
+    rcv_buf - A 256 size array in which rcv_buf[i] = 1 means it is a packet(within window) that has been recieved but a packet before it has not been recieved
+    base - It is the expected sequence number of the new packet  
+    window - It is the size of the recieve window 
+
+r_buffer 
+    It is the recieve buffer 
+    buf[10][MAXBUF] - It keeps the data in a 10 size array 
+    sz[10] - sz[i] represent the size of data in buf[i]
+    read_ptr - It is the first packet the application layer must read 
+    write_ptr - It is the place where the new arriving packet can be kept 
+    buffer_cnt - It keeps the number of data in buffer 
+
+buffer 
+    It is the send buffer 
+    buf[10][MAXBUF] - It keeps the data in a 10 size array 
+    sz[10] - sz[i] represent the size of data in buf[i]
+    buffer_cnt - 
+    unsent_cnt - number of messages between next_ptr and write_ptr 
+    read_ptr - The first unacknowledged packet 
+    write_ptr - The place where we could add data from the application layer  
+    next_ptr - The first place where the packet has not been sent 
+
+
+packet 
+    is_ack - If the packet is acknowledgement packet 
+    seq - sequence number of data packet or the sequence number of the acknowledged packet 
+    data_len - It can be size of the data or the length of recieve window 
+    data - It carries the data to be sent 
+
+
+
